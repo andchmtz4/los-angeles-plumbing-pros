@@ -8,21 +8,18 @@ import {
   X,
 } from 'lucide-react';
 import { BUSINESS_INFO } from '../data/business';
+import {
+  advanceLeadState,
+  CLARIFY_OPTIONS,
+  INITIAL_LEAD_STATE,
+  type LeadState,
+  promptForStep,
+} from '../utils/chatLeadMachine';
 
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
-}
-
-interface CapturedLead {
-  urgency: string;
-  service: string;
-  fullName: string;
-  phone: string;
-  address: string;
-  details: string;
-  readyForSms: boolean;
 }
 
 const STARTER_MESSAGES = [
@@ -37,24 +34,14 @@ const INITIAL_GREETING: ChatMessage = {
   text: `Hi! Welcome to ${BUSINESS_INFO.name} in Los Angeles. Are you dealing with an urgent plumbing issue right now, or are you planning ahead for an installation or inspection?`,
 };
 
-const EMPTY_LEAD: CapturedLead = {
-  urgency: 'Unknown',
-  service: '',
-  fullName: '',
-  phone: '',
-  address: '',
-  details: '',
-  readyForSms: false,
-};
-
-function buildLeadSmsHref(lead: CapturedLead): string {
+function buildLeadSmsHref(lead: LeadState): string {
   const lines = [
     `Hello ${BUSINESS_INFO.name},`,
     `Name: ${lead.fullName}`,
     `Phone: ${lead.phone}`,
     `Address: ${lead.address}`,
     lead.service ? `Service: ${lead.service}` : '',
-    lead.urgency && lead.urgency !== 'Unknown' ? `Urgency: ${lead.urgency}` : '',
+    lead.urgency ? `Urgency: ${lead.urgency}` : '',
     lead.details ? `Details: ${lead.details}` : '',
   ].filter(Boolean);
 
@@ -64,7 +51,7 @@ function buildLeadSmsHref(lead: CapturedLead): string {
 export function ChatWidget() {
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([INITIAL_GREETING]);
-  const [lead, setLead] = useState<CapturedLead>(EMPTY_LEAD);
+  const [lead, setLead] = useState<LeadState>(INITIAL_LEAD_STATE);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -75,7 +62,7 @@ export function ChatWidget() {
     if (scrollRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
     }
-  }, [messages, isLoading, lead.readyForSms, isOpen]);
+  }, [messages, isLoading, lead.step, isOpen]);
 
   useEffect(() => {
     if (isOpen) {
@@ -99,21 +86,32 @@ export function ChatWidget() {
     setMessages(nextMessages);
     setInput('');
     setErrorMessage(null);
-    setIsLoading(true);
 
+    const outcome = advanceLeadState(lead, trimmed);
+    setLead(outcome.nextLead);
+
+    if (!outcome.needsAiAnswer) {
+      const assistantReply: ChatMessage = {
+        id: `assistant-${Date.now()}`,
+        role: 'assistant',
+        text: outcome.localReply,
+      };
+      setMessages((prev) => [...prev, assistantReply]);
+      return;
+    }
+
+    setIsLoading(true);
     try {
       const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: nextMessages.map((m) => ({ role: m.role, text: m.text })),
-          lead,
         }),
       });
 
       const data = (await response.json()) as {
         reply?: string;
-        lead?: CapturedLead;
         error?: string;
       };
 
@@ -124,16 +122,16 @@ export function ChatWidget() {
         );
       }
 
-      if (data.lead) {
-        setLead(data.lead);
-      }
+      const answer = (data.reply ?? '').trim();
+      const followUp =
+        outcome.nextLead.step === 'ready'
+          ? ''
+          : ` ${promptForStep(outcome.nextLead)}`;
 
       const assistantReply: ChatMessage = {
         id: `assistant-${Date.now()}`,
         role: 'assistant',
-        text:
-          data.reply ||
-          `Thanks for reaching out. Calling ${BUSINESS_INFO.phoneDisplay} is the fastest way to reach us 24/7.`,
+        text: `${answer}${followUp}`.trim(),
       };
       setMessages((prev) => [...prev, assistantReply]);
     } catch (err: unknown) {
@@ -153,7 +151,9 @@ export function ChatWidget() {
   };
 
   const hasStartedConversation = messages.some((m) => m.role === 'user');
-  const isSmsReady = Boolean(lead.readyForSms && lead.fullName && lead.phone && lead.address);
+  const isSmsReady = Boolean(
+    lead.step === 'ready' && lead.fullName && lead.phone && lead.address && lead.service && lead.urgency,
+  );
   const smsHref = isSmsReady ? buildLeadSmsHref(lead) : '';
 
   return (
@@ -244,6 +244,24 @@ export function ChatWidget() {
               </div>
             )}
 
+            {/* Quick Clarifying Choices when Service/Urgency is Ambiguous */}
+            {lead.step === 'awaiting_clarify' && !isLoading && (
+              <div className="pt-1">
+                <div className="flex flex-wrap gap-2">
+                  {CLARIFY_OPTIONS.map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      onClick={() => void sendMessage(option)}
+                      className="rounded-xl border border-slate-700/80 bg-[#121824]/90 px-3 py-2 text-left text-xs font-medium text-slate-200 transition-colors hover:border-[#ff5e15]/60 hover:bg-[#172133] hover:text-white"
+                    >
+                      {option}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Loading Indicator */}
             {isLoading && (
               <div className="flex justify-start">
@@ -289,12 +307,14 @@ export function ChatWidget() {
                     <dt className="inline text-slate-400">Address: </dt>
                     <dd className="inline font-medium text-white">{lead.address}</dd>
                   </div>
-                  {lead.service && (
-                    <div>
-                      <dt className="inline text-slate-400">Service: </dt>
-                      <dd className="inline font-medium text-[#5ec7ff]">{lead.service}</dd>
-                    </div>
-                  )}
+                  <div>
+                    <dt className="inline text-slate-400">Service: </dt>
+                    <dd className="inline font-medium text-[#5ec7ff]">{lead.service}</dd>
+                  </div>
+                  <div>
+                    <dt className="inline text-slate-400">Urgency: </dt>
+                    <dd className="inline font-medium text-white">{lead.urgency}</dd>
+                  </div>
                 </dl>
 
                 <a
@@ -302,9 +322,7 @@ export function ChatWidget() {
                   className="glow-orange-btn mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#ff5e15] px-4 py-2.5 text-xs font-bold text-white transition-all hover:bg-[#ff6d2b]"
                 >
                   <MessageSquare className="h-4 w-4 shrink-0" aria-hidden="true" />
-                  <span className="tabular-nums">
-                    Text Request via SMS ({BUSINESS_INFO.phoneShort})
-                  </span>
+                  <span className="tabular-nums">Text Request via SMS (310) 861-9785</span>
                 </a>
 
                 <div className="mt-2.5 flex items-start gap-2 rounded-lg border border-slate-800 bg-[#070d1e]/85 px-2.5 py-2 text-[11px] text-slate-300">
@@ -338,7 +356,15 @@ export function ChatWidget() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={isLoading}
-              placeholder="Ask a question or share your details..."
+              placeholder={
+                lead.step === 'awaiting_name'
+                  ? 'Enter your full name...'
+                  : lead.step === 'awaiting_phone'
+                    ? 'Enter your phone number...'
+                    : lead.step === 'awaiting_address'
+                      ? 'Enter your address or neighborhood...'
+                      : 'Ask a question or share your details...'
+              }
               aria-label="Message Los Angeles Plumbing Pros assistant"
               className="h-10 flex-1 rounded-xl border border-slate-700/80 bg-[#121824] px-3.5 text-sm text-white placeholder-slate-500 transition-colors focus:border-[#00a6fb] focus:outline-none disabled:opacity-60"
             />
