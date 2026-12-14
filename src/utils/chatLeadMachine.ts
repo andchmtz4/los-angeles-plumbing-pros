@@ -62,8 +62,15 @@ export const CLARIFY_OPTIONS = [
 export function isLikelyQuestion(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
-  if (trimmed.endsWith('?')) return true;
-  return /^(what|where|when|why|how|who|which|do you|are you|can you|could you|is there|tell me|what's|whats|have you)\b/i.test(
+  if (trimmed.endsWith('?') || trimmed.startsWith('¿')) return true;
+  if (
+    /^(what|where|when|why|how|who|which|do you|are you|can you|could you|will you|would you|is there|is it|tell me|what's|whats|have you|cual|cuál|cuando|cuándo|cuanto|cuánto|donde|dónde|como|cómo|que|qué|tienen|hacen|estan|están|pueden|atienden|cobran)\b/i.test(
+      trimmed,
+    )
+  ) {
+    return true;
+  }
+  return /\b(how much|cost|price|pricing|fee|fees|discount|rate|rates|hours|open now|open 24|where are you|your address|review|reviews|rating|license|licensed|warranty|warranties|guarantee|insured|insurance|certified|certifications|years in business|response time|how fast|eta|service area|cover my area|cuanto cuesta|precio|horario|resenas|reseñas|garantia|garantía|licencia)\b/i.test(
     trimmed,
   );
 }
@@ -272,6 +279,15 @@ export function advanceLeadState(current: LeadState, rawInput: string): TurnOutc
     !explicitName &&
     !explicitAddress;
 
+  // If user asked a question mid-flow or before giving intent, never overwrite/capture it as name, phone, address, or service
+  if (questionOnly) {
+    return {
+      nextLead: current,
+      needsAiAnswer: true,
+      localReply: '',
+    };
+  }
+
   // Start from existing persistent lead values — never wipe or reset captured fields!
   let fullName = current.fullName;
   let phone = current.phone;
@@ -297,59 +313,38 @@ export function advanceLeadState(current: LeadState, rawInput: string): TurnOutc
   }
 
   // Step-specific acceptance for short direct replies (single word name, bare number, short address)
-  if (!questionOnly) {
-    if (current.step === 'awaiting_name' && !fullName) {
-      const candidateName = cleanNameInput(trimmed);
-      if (candidateName) {
-        fullName = candidateName;
-      }
-    } else if (current.step === 'awaiting_phone' && !phone) {
-      if (extractedPhone) {
-        phone = extractedPhone;
-      }
-    } else if (current.step === 'awaiting_address' && !address) {
-      const candidateAddress = cleanAddressInput(trimmed);
-      if (candidateAddress) {
-        address = candidateAddress;
-      }
-    } else if (current.step === 'awaiting_clarify') {
-      if (!service && trimmed.length >= 2) {
-        service = detectedService || 'Other Residential Plumbing';
-      }
-      if (!urgency) {
-        urgency = detectedUrgency || 'Planning Ahead';
-      }
-      if (!details) {
-        details = trimmed;
-      }
+  if (current.step === 'awaiting_name' && !fullName) {
+    const candidateName = cleanNameInput(trimmed);
+    if (candidateName) {
+      fullName = candidateName;
+    }
+  } else if (current.step === 'awaiting_phone' && !phone) {
+    if (extractedPhone) {
+      phone = extractedPhone;
+    }
+  } else if (current.step === 'awaiting_address' && !address) {
+    const candidateAddress = cleanAddressInput(trimmed);
+    if (candidateAddress) {
+      address = candidateAddress;
+    }
+  } else if (current.step === 'awaiting_clarify') {
+    if (!service && trimmed.length >= 2) {
+      service = detectedService || 'Other Residential Plumbing';
+    }
+    if (!urgency) {
+      urgency = detectedUrgency || 'Planning Ahead';
+    }
+    if (!details) {
+      details = trimmed;
     }
   }
 
   // Capture initial issue details if none recorded yet during intent/clarify steps
   if (
     !details &&
-    !questionOnly &&
     (current.step === 'awaiting_intent' || current.step === 'awaiting_clarify')
   ) {
     details = trimmed;
-  }
-
-  // If user just asked a general question before stating intent, keep awaiting_intent/current step and call Gemini Q&A
-  if (questionOnly) {
-    const preservedLead: LeadState = {
-      step: current.step,
-      fullName,
-      phone,
-      address,
-      service,
-      urgency,
-      details,
-    };
-    return {
-      nextLead: preservedLead,
-      needsAiAnswer: true,
-      localReply: '',
-    };
   }
 
   // Handle ambiguous intent where visitor didn't give a question or clear service/urgency

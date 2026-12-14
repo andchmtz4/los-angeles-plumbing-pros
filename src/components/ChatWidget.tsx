@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from 'react';
+import { type FormEvent, Fragment, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   MessageCircle,
@@ -46,6 +46,31 @@ function buildLeadSmsHref(lead: LeadState): string {
   ].filter(Boolean);
 
   return `sms:+13108619785?body=${encodeURIComponent(lines.join('\n'))}`;
+}
+
+function renderMessageWithLinks(text: string) {
+  const urlRegex = /(https?:\/\/[^\s]+)/g;
+  const parts = text.split(urlRegex);
+  return parts.map((part, index) => {
+    if (/^https?:\/\//.test(part)) {
+      const cleanUrl = part.replace(/[.,;!?)]+$/, '');
+      const trailing = part.slice(cleanUrl.length);
+      return (
+        <Fragment key={`${cleanUrl}-${index}`}>
+          <a
+            href={cleanUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-[#5ec7ff] underline underline-offset-2 hover:text-white break-all"
+          >
+            {cleanUrl}
+          </a>
+          {trailing}
+        </Fragment>
+      );
+    }
+    return <Fragment key={index}>{part}</Fragment>;
+  });
 }
 
 export function ChatWidget() {
@@ -218,7 +243,7 @@ export function ChatWidget() {
                       : 'rounded-bl-sm border border-slate-800 bg-[#121824] text-slate-200'
                   }`}
                 >
-                  {msg.text}
+                  {msg.role === 'assistant' ? renderMessageWithLinks(msg.text) : msg.text}
                 </div>
               </div>
             ))}
