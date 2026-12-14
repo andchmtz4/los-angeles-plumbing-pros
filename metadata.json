@@ -1,0 +1,8 @@
+{
+  "name": "Los Angeles Plumbing Pros",
+  "description": "24/7 emergency residential plumbing, water softener installation, backflow testing, and garbage disposal installation in Los Angeles, CA.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
