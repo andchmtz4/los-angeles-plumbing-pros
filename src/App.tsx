@@ -4,6 +4,7 @@
  */
 
 import { useState } from 'react';
+import { ChatWidget } from './components/ChatWidget';
 import { ContactSection } from './components/ContactSection';
 import { FaqSection } from './components/FaqSection';
 import { Footer } from './components/Footer';
@@ -34,6 +35,7 @@ export default function App() {
       </main>
       <Footer />
       <MobileCallBar />
+      <ChatWidget />
     </div>
   );
 }
